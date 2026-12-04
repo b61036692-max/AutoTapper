@@ -1,6 +1,7 @@
 package com.example.autotapper
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
@@ -21,50 +22,69 @@ class TapService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
-    private var followed = 0
+    private var done = 0
     private var misses = 0
+    private var pendingConfirm = false
 
-    fun start(maxFollows: Int, gapSec: Long, report: (String, Boolean) -> Unit) {
+    fun start(unfollow: Boolean, maxActions: Int, gapSec: Long, report: (String, Boolean) -> Unit) {
         stop()
         running = true
-        followed = 0
+        done = 0
         misses = 0
+        pendingConfirm = false
         val gap = (gapSec * 1000).coerceAtLeast(MIN_GAP_MS)
+        val name = if (unfollow) "Unfollow" else "Follow"
 
         val loop = object : Runnable {
             override fun run() {
                 if (!running) return
 
-                if (followed >= maxFollows) {
+                if (done >= maxActions) {
                     running = false
-                    report("Complete: $followed follow", true)
+                    report("Complete: $done $name", true)
                     return
                 }
 
                 val root = rootInActiveWindow
                 val pkg = root?.packageName?.toString()
                 if (root == null || pkg !in TIKTOK) {
-                    report("TikTok Lite mein follow wali list kholein", false)
+                    report("TikTok Lite mein $name wali list kholein", false)
                     handler.postDelayed(this, 2000)
                     return
                 }
 
-                val button = findFollowButton(root)
+                if (pendingConfirm) {
+                    pendingConfirm = false
+                    findExact(root, "Unfollow")?.let { clickNode(it) }
+                    done++
+                    report("$name: $done / $maxActions", false)
+                    handler.postDelayed(this, gap + Random.nextLong(0, 2000))
+                    return
+                }
+
+                val button = if (unfollow) findFollowingButton(root) else findFollowButton(root)
                 if (button != null) {
-                    misses = 0
                     if (clickNode(button)) {
-                        followed++
-                        report("Follow: $followed / $maxFollows", false)
+                        misses = 0
+                        if (unfollow) {
+                            pendingConfirm = true
+                            handler.postDelayed(this, 1200)
+                            return
+                        }
+                        done++
+                        report("$name: $done / $maxActions", false)
+                    } else {
+                        misses++
                     }
                 } else {
                     misses++
                     if (misses >= 6) {
                         running = false
-                        report("List khatam ya Follow button nahi mila ($followed follow)", true)
+                        report("List khatam ya button nahi mila ($done $name)", true)
                         return
                     }
                     findScrollable(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                    report("Scroll kar raha hun... ($followed follow)", false)
+                    report("Scroll kar raha hun... ($done $name)", false)
                 }
 
                 handler.postDelayed(this, gap + Random.nextLong(0, 2000))
@@ -78,11 +98,30 @@ class TapService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
     }
 
+    private fun findExact(root: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? =
+        root.findAccessibilityNodeInfosByText(text).firstOrNull {
+            it.text?.toString()?.trim().equals(text, true)
+        }
+
     private fun findFollowButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? =
         root.findAccessibilityNodeInfosByText("Follow").firstOrNull {
             val t = it.text?.toString()?.trim()
             t.equals("Follow", true) || t.equals("Follow back", true)
         }
+
+    // "Following" / "Friends" button, sirf screen ke right hisse mein (tab ka title chhodne ke liye)
+    private fun findFollowingButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val screenW = resources.displayMetrics.widthPixels
+        val candidates = root.findAccessibilityNodeInfosByText("Following") +
+                root.findAccessibilityNodeInfosByText("Friends")
+        return candidates.firstOrNull {
+            val t = it.text?.toString()?.trim()
+            val r = Rect()
+            it.getBoundsInScreen(r)
+            (t.equals("Following", true) || t.equals("Friends", true)) &&
+                    r.centerX() > screenW * 0.6
+        }
+    }
 
     private fun clickNode(node: AccessibilityNodeInfo): Boolean {
         var n: AccessibilityNodeInfo? = node
