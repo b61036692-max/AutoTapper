@@ -37,7 +37,7 @@ class MainActivity : Activity() {
             setPadding(48, 96, 48, 48)
         }
 
-        countInput = numberField("Kitne follow karne hain", "30")
+        countInput = numberField("Kitne actions", "30")
         gapInput = numberField("Gap (second, kam az kam 3)", "5")
         status = TextView(this).apply {
             text = "Ready"; gravity = Gravity.CENTER; textSize = 18f; setPadding(0, 48, 0, 0)
@@ -47,24 +47,28 @@ class MainActivity : Activity() {
             text = "1. Accessibility service on karein"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
-        val start = Button(this).apply {
-            text = "2. Start (TikTok Lite khul jayega)"
-            setOnClickListener { startFollowing() }
+        val startFollow = Button(this).apply {
+            text = "2a. Start FOLLOW"
+            setOnClickListener { begin(false) }
+        }
+        val startUnfollow = Button(this).apply {
+            text = "2b. Start UNFOLLOW"
+            setOnClickListener { begin(true) }
         }
         val stop = Button(this).apply {
             text = "Stop"
             setOnClickListener { TapService.instance?.stop(); status.text = "Stopped" }
         }
 
-        root.addView(label("Kitne follow karne hain"))
+        root.addView(label("Kitne actions karne hain"))
         root.addView(countInput)
-        root.addView(label("Har follow ke beech gap (second)"))
+        root.addView(label("Har action ke beech gap (second)"))
         root.addView(gapInput)
-        listOf(enable, start, stop, status).forEach { root.addView(it) }
+        listOf(enable, startFollow, startUnfollow, stop, status).forEach { root.addView(it) }
         setContentView(root)
     }
 
-    private fun startFollowing() {
+    private fun begin(unfollow: Boolean) {
         val service = TapService.instance
         if (service == null) {
             Toast.makeText(this, "Pehle accessibility service on karein", Toast.LENGTH_LONG).show()
@@ -79,8 +83,9 @@ class MainActivity : Activity() {
             return
         }
         startActivity(launch)
-        Toast.makeText(this, "Ab follow wali list (Suggested / Followers) kholein", Toast.LENGTH_LONG).show()
+        val hint = if (unfollow) "Ab apni Following list kholein" else "Ab Suggested / Followers list kholein"
+        Toast.makeText(this, hint, Toast.LENGTH_LONG).show()
 
-        service.start(count, gap) { msg, _ -> runOnUiThread { status.text = msg } }
+        service.start(unfollow, count, gap) { msg, _ -> runOnUiThread { status.text = msg } }
     }
 }
